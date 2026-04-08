@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>프로젝트 통합 대시보드</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://unpkg.com/recharts@2.12.7/umd/Recharts.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet"/>
+  <style>body{font-family:'Noto Sans KR',sans-serif;background:#f9fafb;margin:0;}</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+const {useState,useMemo,useEffect,useCallback} = React;
+const {BarChart,Bar,PieChart,Pie,Cell,XAxis,YAxis,CartesianGrid,Tooltip,Legend,ResponsiveContainer} = Recharts;
+
+// ✅ Apps Script 배포 URL을 여기에 붙여넣으세요
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyQmIMKzDMQu7Q5pmmsDT6A7z7foMjKXOIQn-UqpQxij_GgqGG1ZTVisKN55Ufa0GKW/exec";
+
+const PROJECTS = [
+  {id:1, name:"고용노동부 일터개선사업", color:"#6366f1"},
+  {id:2, name:"요양보호사 건강권사업",   color:"#10b981"},
+  {id:3, name:"방문간호사회사업",         color:"#f59e0b"},
+  {id:4, name:"희망간병",                 color:"#ef4444"},
+];
+const ALL_MEMBERS = ["최경숙","백도명","조승규","박차옥경","문혜정","박지선","변정윤"];
+
+const SM = { "완료":{bg:"#d1fae5",tx:"#065f46"}, "진행중":{bg:"#e0e7ff",tx:"#3730a3"}, "미시작":{bg:"#f3f4f6",tx:"#6b7280"} };
+const PM = { "높음":{bg:"#fee2e2",tx:"#b91c1c"}, "중간":{bg:"#fef3c7",tx:"#92400e"}, "낮음":{bg:"#d1fae5",tx:"#065f46"} };
+
+const apiFetch = () => fetch(SCRIPT_URL).then(r=>r.json());
+const apiPost  = p => fetch(SCRIPT_URL,{method:"POST",body:JSON.stringify(p),headers:{"Content-Type":"text/plain"}}).then(r=>r.json());
+
+const card = {background:"#fff",borderRadius:16,border:"1px solid #e5e7eb",padding:20};
+const iStyle = {width:"100%",padding:"8px 12px",border:"1px solid #d1d5db",borderRadius:8,fontSize:13,boxSizing:"border-box"};
+
+function Badge({bg,tx,children,onClick}){
+  return <span onClick={onClick} style={{background:bg,color:tx,padding:"3px 10px",borderRadius:999,fontSize:12,fontWeight:500,cursor:onClick?"pointer":"default"}}>{children}</span>;
+}
+function Btn({children,onClick,color="#6366f1",outline,disabled,size="md"}){
+  const p=size==="sm"?"4px 10px":"9px 18px", fs=size==="sm"?12:13;
+  return <button onClick={onClick} disabled={disabled} style={{padding:p,borderRadius:8,fontSize:fs,fontWeight:500,cursor:disabled?"not-allowed":"pointer",background:outline?"transparent":color,color:outline?color:"#fff",border:`1.5px solid ${color}`,opacity:disabled?.6:1}}>{children}</button>;
+}
+function Modal({title,onClose,children,width=500}){
+  return (
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.45)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+      <div style={{background:"#fff",borderRadius:20,width:"100%",maxWidth:width,maxHeight:"90vh",overflow:"auto",boxShadow:"0 20px 60px rgba(0,0,0,.25)"}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"18px 24px",borderBottom:"1px solid #f3f4f6"}}>
+          <h3 style={{margin:0,fontSize:16,fontWeight:700,color:"#111827"}}>{title}</h3>
+          <button onClick={onClose} style={{background:"none",border:"none",fontSize:20,cursor:"pointer",color:"#9ca3af"}}>✕</button>
+        </div>
+        <div style={{padding:24}}>{children}</div>
+      </div>
+    </div>
+  );
+}
+function Field({label,children}){
+  return <div style={{marginBottom:16}}><label style={{display:"block",fontSize:13,fontWeight:500,color:"#374151",marginBottom:6}}>{label}</label>{children}</div>;
+}
+
+// ── 대시보드 탭 ───────────────────────────────────────
+function DashboardTab({tasks,budgets}){
+  const totalProg = tasks.length ? Math.round(tasks.reduce((s,t)=>s+Number(t.progress),0)/tasks.length) : 0;
+  const projProg  = PROJECTS.map(p=>{ const pt=tasks.filter(t=>Number(t.project)===p.id); return {...p,avg:pt.length?Math.round(pt.reduce((s,t)=>s+Number(t.progress),0)/pt.length):0}; });
+  const memLoad   = ALL_MEMBERS.map(m=>{ const mt=tasks.filter(t=>t.assignee===m); return {name:m,완료:mt.filter(t=>t.status==="완료").length,진행중:mt.filter(t=>t.status==="진행중").length,미시작:mt.filter(t=>t.status==="미시작").length}; });
+  const pie       = [{name:"완료",value:tasks.filter(t=>t.status==="완료").length,fill:"#10b981"},{name:"진행중",value:tasks.filter(t=>t.status==="진행중").length,fill:"#6366f1"},{name:"미시작",value:tasks.filter(t=>t.status==="미시작").length,fill:"#d1d5db"}];
+  const budgProj  = PROJECTS.map(p=>{ const pb=budgets.filter(b=>Number(b.project)===p.id); const bud=pb.reduce((s,b)=>s+Number(b.budgeted||0),0),sp=pb.reduce((s,b)=>s+Number(b.spent||0),0); return {...p,bud,sp,pct:bud?Math.round(sp/bud*100):0}; });
+  const totalBud  = budgProj.reduce((s,p)=>s+p.bud,0);
+
+  return (
+    <div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:16,marginBottom:24}}>
+        {[
+          {label:"전체 진행률",value:`${totalProg}%`,sub:"평균 달성률",icon:"📊"},
+          {label:"진행중 업무",value:tasks.filter(t=>t.status==="진행중").length,sub:"활성 업무",icon:"⏳"},
+          {label:"완료 업무",  value:`${tasks.filter(t=>t.status==="완료").length}/${tasks.length}`,sub:"완료됨",icon:"✅"},
+          {label:"총 예산",    value:`${(totalBud/10000).toFixed(0)}만원`,sub:"전체 사업 합계",icon:"💰"},
+        ].map((k,i)=>(
+          <div key={i} style={card}>
+            <div style={{display:"flex",justifyContent:"space-between",marginBottom:8}}><span style={{fontSize:13,color:"#6b7280"}}>{k.label}</span><span style={{fontSize:18}}>{k.icon}</span></div>
+            <div style={{fontSize:26,fontWeight:700,color:"#111827"}}>{k.value}</div>
+            <div style={{fontSize:12,color:"#9ca3af"}}>{k.sub}</div>
+          </div>
+        ))}
+      </div>
+
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:16,marginBottom:24}}>
+        <div style={card}>
+          <h3 style={{margin:"0 0 16px",fontSize:14,fontWeight:600,color:"#374151"}}>사업별 진행률</h3>
+          {projProg.map(p=>(
+            <div key={p.id} style={{marginBottom:13}}>
+              <div style={{display:"flex",justifyContent:"space-between",fontSize:12,marginBottom:3}}><span style={{color:"#374151"}}>{p.name}</span><span style={{fontWeight:700,color:p.color}}>{p.avg}%</span></div>
+              <div style={{background:"#f3f4f6",borderRadius:999,height:7}}><div style={{width:`${p.avg}%`,background:p.color,height:7,borderRadius:999,transition:"width .4s"}}/></div>
+            </div>
+          ))}
+        </div>
+        <div style={card}>
+          <h3 style={{margin:"0 0 16px",fontSize:14,fontWeight:600,color:"#374151"}}>팀원별 업무 현황</h3>
+          <ResponsiveContainer width="100%" height={195}>
+            <BarChart data={memLoad} margin={{top:0,right:0,left:-20,bottom:0}}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6"/>
+              <XAxis dataKey="name" tick={{fontSize:10}}/><YAxis tick={{fontSize:10}}/>
+              <Tooltip/><Legend iconSize={10} wrapperStyle={{fontSize:11}}/>
+              <Bar dataKey="완료" stackId="a" fill="#10b981"/>
+              <Bar dataKey="진행중" stackId="a" fill="#6366f1"/>
+              <Bar dataKey="미시작" stackId="a" fill="#e5e7eb" radius={[4,4,0,0]}/>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+        <div style={card}>
+          <h3 style={{margin:"0 0 16px",fontSize:14,fontWeight:600,color:"#374151"}}>업무 상태 분포</h3>
+          <ResponsiveContainer width="100%" height={195}>
+            <PieChart><Pie data={pie} cx="50%" cy="50%" outerRadius={68} dataKey="value" label={({name,percent})=>`${name} ${(percent*100).toFixed(0)}%`} labelLine={false}>
+              {pie.map((e,i)=><Cell key={i} fill={e.fill}/>)}
+            </Pie><Tooltip/></PieChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+
+      <h3 style={{fontSize:15,fontWeight:600,color:"#374151",marginBottom:12}}>사업별 예산 현황</h3>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:16}}>
+        {budgProj.map(p=>(
+          <div key={p.id} style={card}>
+            <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:12}}>
+              <div style={{width:10,height:10,borderRadius:"50%",background:p.color}}/><span style={{fontSize:13,fontWeight:600,color:"#374151"}}>{p.name}</span>
+            </div>
+            <div style={{fontSize:12,color:"#6b7280",marginBottom:2}}>예산 {p.bud.toLocaleString()}원</div>
+            <div style={{fontSize:12,color:"#6b7280",marginBottom:8}}>집행 {p.sp.toLocaleString()}원</div>
+            <div style={{background:"#f3f4f6",borderRadius:999,height:6}}><div style={{width:`${Math.min(p.pct,100)}%`,background:p.color,height:6,borderRadius:999}}/></div>
+            <div style={{fontSize:12,color:p.color,fontWeight:700,marginTop:4}}>{p.pct}% 집행 · 잔액 {(p.bud-p.sp).toLocaleString()}원</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ── 업무관리 탭 ───────────────────────────────────────
+function TasksTab({tasks,membersByProject,refresh}){
+  const [fil,setFil]   = useState({project:0,member:"",status:""});
+  const [modal,setModal]= useState(null);
+  const [saving,setSave]= useState(false);
+  const [delId,setDel]  = useState(null);
+  const blank = {id:null,project:1,name:"",assignee:"",deadline:"",status:"미시작",priority:"중간",progress:0};
+
+  const filtered = tasks.filter(t=>(fil.project===0||Number(t.project)===fil.project)&&(fil.member===""||t.assignee===fil.member)&&(fil.status===""||t.status===fil.status));
+
+  const save = async()=>{ setSave(true); await apiPost({action:"save_task",task:modal.task}); await refresh(); setSave(false); setModal(null); };
+  const del  = async id=>{ await apiPost({action:"delete_task",id}); await refresh(); setDel(null); };
+
+  return (
+    <div>
+      <div style={{...card,marginBottom:20,display:"flex",gap:12,flexWrap:"wrap",alignItems:"center"}}>
+        {[
+          {v:fil.project,fn:e=>setFil({...fil,project:Number(e.target.value)}),opts:[<option value={0}>전체 사업</option>,...PROJECTS.map(p=><option key={p.id} value={p.id}>{p.name}</option>)]},
+          {v:fil.member, fn:e=>setFil({...fil,member:e.target.value}),         opts:[<option value="">전체 담당자</option>,...ALL_MEMBERS.map(m=><option key={m} value={m}>{m}</option>)]},
+          {v:fil.status, fn:e=>setFil({...fil,status:e.target.value}),         opts:[<option value="">전체 상태</option>,...["완료","진행중","미시작"].map(s=><option key={s} value={s}>{s}</option>)]},
+        ].map((s,i)=><select key={i} value={s.v} onChange={s.fn} style={{...iStyle,width:"auto"}}>{s.opts}</select>)}
+        <div style={{marginLeft:"auto"}}><Btn onClick={()=>setModal({mode:"add",task:{...blank}})}>+ 업무 추가</Btn></div>
+      </div>
+
+      {PROJECTS.filter(p=>fil.project===0||p.id===fil.project).map(p=>{
+        const pt = filtered.filter(t=>Number(t.project)===p.id);
+        if(!pt.length) return null;
+        return (
+          <div key={p.id} style={{...card,marginBottom:16,padding:0,overflow:"hidden"}}>
+            <div style={{padding:"13px 20px",display:"flex",alignItems:"center",gap:10,borderBottom:"1px solid #f3f4f6"}}>
+              <div style={{width:10,height:10,borderRadius:"50%",background:p.color}}/>
+              <span style={{fontWeight:600,color:"#111827"}}>{p.name}</span>
+              <span style={{fontSize:13,color:"#9ca3af"}}>({pt.length}개)</span>
+            </div>
+            <div style={{overflowX:"auto"}}>
+              <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
+                <thead><tr style={{background:"#f9fafb"}}>
+                  {["업무명","담당자","마감일","우선순위","상태","진행률",""].map((h,i)=>(
+                    <th key={i} style={{padding:"9px 16px",textAlign:"left",color:"#6b7280",fontWeight:500,fontSize:12,whiteSpace:"nowrap"}}>{h}</th>
+                  ))}
+                </tr></thead>
+                <tbody>
+                  {pt.map(t=>(
+                    <tr key={t.id} style={{borderTop:"1px solid #f3f4f6"}}>
+                      <td style={{padding:"11px 16px",fontWeight:500,color:"#111827"}}>{t.name}</td>
+                      <td style={{padding:"11px 16px",color:"#374151"}}>{t.assignee}</td>
+                      <td style={{padding:"11px 16px",color:"#6b7280",whiteSpace:"nowrap"}}>{t.deadline}</td>
+                      <td style={{padding:"11px 16px"}}><Badge bg={PM[t.priority]?.bg||"#f3f4f6"} tx={PM[t.priority]?.tx||"#374151"}>{t.priority}</Badge></td>
+                      <td style={{padding:"11px 16px"}}><Badge bg={SM[t.status]?.bg||"#f3f4f6"} tx={SM[t.status]?.tx||"#374151"}>{t.status}</Badge></td>
+                      <td style={{padding:"11px 16px"}}>
+                        <div style={{display:"flex",alignItems:"center",gap:8}}>
+                          <div style={{width:72,background:"#f3f4f6",borderRadius:999,height:6}}><div style={{width:`${Number(t.progress)}%`,background:p.color,height:6,borderRadius:999}}/></div>
+                          <span style={{fontSize:12,color:"#6b7280"}}>{t.progress}%</span>
+                        </div>
+                      </td>
+                      <td style={{padding:"11px 16px",whiteSpace:"nowrap"}}>
+                        <Btn size="sm" outline color="#6366f1" onClick={()=>setModal({mode:"edit",task:{...t}})}>수정</Btn>{" "}
+                        <Btn size="sm" outline color="#ef4444" onClick={()=>setDel(t.id)}>삭제</Btn>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })}
+
+      {modal && (
+        <Modal title={modal.mode==="add"?"업무 추가":"업무 수정"} onClose={()=>setModal(null)}>
+          <Field label="업무명"><input style={iStyle} value={modal.task.name} onChange={e=>setModal(m=>({...m,task:{...m.task,name:e.target.value}}))}/></Field>
+          <Field label="프로젝트">
+            <select style={iStyle} value={modal.task.project} onChange={e=>setModal(m=>({...m,task:{...m.task,project:Number(e.target.value)}}))}>
+              {PROJECTS.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </Field>
+          <Field label="담당자">
+            <select style={iStyle} value={modal.task.assignee} onChange={e=>setModal(m=>({...m,task:{...m.task,assignee:e.target.value}}))}>
+              <option value="">선택</option>
+              {(membersByProject[Number(modal.task.project)]||ALL_MEMBERS).map(m=><option key={m} value={m}>{m}</option>)}
+            </select>
+          </Field>
+          <Field label="마감일"><input type="date" style={iStyle} value={modal.task.deadline} onChange={e=>setModal(m=>({...m,task:{...m.task,deadline:e.target.value}}))}/></Field>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+            <Field label="우선순위">
+              <select style={iStyle} value={modal.task.priority} onChange={e=>setModal(m=>({...m,task:{...m.task,priority:e.target.value}}))}>
+                {["높음","중간","낮음"].map(v=><option key={v} value={v}>{v}</option>)}
+              </select>
+            </Field>
+            <Field label="상태">
+              <select style={iStyle} value={modal.task.status} onChange={e=>setModal(m=>({...m,task:{...m.task,status:e.target.value}}))}>
+                {["완료","진행중","미시작"].map(v=><option key={v} value={v}>{v}</option>)}
+              </select>
+            </Field>
+          </div>
+          <Field label={`진행률 (${modal.task.progress}%)`}>
+            <input type="range" min={0} max={100} value={modal.task.progress} onChange={e=>setModal(m=>({...m,task:{...m.task,progress:Number(e.target.value)}}))} style={{width:"100%"}}/>
+          </Field>
+          <div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>
+            <Btn outline color="#6b7280" onClick={()=>setModal(null)}>취소</Btn>
+            <Btn onClick={save} disabled={saving}>{saving?"저장중...":"저장"}</Btn>
+          </div>
+        </Modal>
+      )}
+      {delId && (
+        <Modal title="업무 삭제" onClose={()=>setDel(null)} width={360}>
+          <p style={{color:"#374151",marginBottom:24}}>이 업무를 삭제하시겠습니까? 복구할 수 없습니다.</p>
+          <div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>
+            <Btn outline color="#6b7280" onClick={()=>setDel(null)}>취소</Btn>
+            <Btn color="#ef4444" onClick={()=>del(delId)}>삭제</Btn>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+// ── 예산 탭 ───────────────────────────────────────────
+function BudgetTab({budgets,refresh}){
+  const [modal,setModal]= useState(null);
+  const [saving,setSave]= useState(false);
+  const [delId,setDel]  = useState(null);
+  const blank = {id:null,project:1,category:"",budgeted:0,spent:0,note:""};
+
+  const save = async()=>{ setSave(true); await apiPost({action:"save_budget",budget:modal.budget}); await refresh(); setSave(false); setModal(null); };
+  const del  = async id=>{ await apiPost({action:"delete_budget",id}); await refresh(); setDel(null); };
+
+  return (
+    <div>
+      {PROJECTS.map(p=>{
+        const pb=budgets.filter(b=>Number(b.project)===p.id);
+        const bud=pb.reduce((s,b)=>s+Number(b.budgeted||0),0), sp=pb.reduce((s,b)=>s+Number(b.spent||0),0);
+        const pct=bud?Math.round(sp/bud*100):0;
+        return (
+          <div key={p.id} style={{...card,padding:0,overflow:"hidden",marginBottom:20}}>
+            <div style={{padding:"14px 20px",borderBottom:"1px solid #f3f4f6",display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:8}}>
+              <div style={{display:"flex",alignItems:"center",gap:10}}>
+                <div style={{width:10,height:10,borderRadius:"50%",background:p.color}}/>
+                <span style={{fontWeight:600,color:"#111827"}}>{p.name}</span>
+              </div>
+              <div style={{display:"flex",alignItems:"center",gap:16,fontSize:13,flexWrap:"wrap"}}>
+                <span style={{color:"#6b7280"}}>예산 <strong>{bud.toLocaleString()}원</strong></span>
+                <span style={{color:"#6b7280"}}>집행 <strong style={{color:p.color}}>{sp.toLocaleString()}원</strong></span>
+                <span style={{color:"#6b7280"}}>잔액 <strong>{(bud-sp).toLocaleString()}원</strong></span>
+                <Btn size="sm" color={p.color} onClick={()=>setModal({mode:"add",budget:{...blank,project:p.id}})}>+ 항목 추가</Btn>
+              </div>
+            </div>
+            <div style={{padding:"8px 20px",borderBottom:"1px solid #f3f4f6"}}>
+              <div style={{display:"flex",justifyContent:"space-between",fontSize:11,color:"#9ca3af",marginBottom:3}}><span>집행률</span><span>{pct}%</span></div>
+              <div style={{background:"#f3f4f6",borderRadius:999,height:6}}><div style={{width:`${Math.min(pct,100)}%`,background:p.color,height:6,borderRadius:999}}/></div>
+            </div>
+            {pb.length>0?(
+              <div style={{overflowX:"auto"}}>
+                <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
+                  <thead><tr style={{background:"#f9fafb"}}>
+                    {["예산 항목","예산액","집행액","잔액","비고",""].map((h,i)=>(
+                      <th key={i} style={{padding:"9px 16px",textAlign:"left",color:"#6b7280",fontWeight:500,fontSize:12}}>{h}</th>
+                    ))}
+                  </tr></thead>
+                  <tbody>
+                    {pb.map(b=>(
+                      <tr key={b.id} style={{borderTop:"1px solid #f3f4f6"}}>
+                        <td style={{padding:"10px 16px",fontWeight:500,color:"#111827"}}>{b.category}</td>
+                        <td style={{padding:"10px 16px",color:"#374151"}}>{Number(b.budgeted).toLocaleString()}원</td>
+                        <td style={{padding:"10px 16px",color:p.color,fontWeight:500}}>{Number(b.spent).toLocaleString()}원</td>
+                        <td style={{padding:"10px 16px",color:"#374151"}}>{(Number(b.budgeted)-Number(b.spent)).toLocaleString()}원</td>
+                        <td style={{padding:"10px 16px",color:"#6b7280"}}>{b.note}</td>
+                        <td style={{padding:"10px 16px",whiteSpace:"nowrap"}}>
+                          <Btn size="sm" outline color="#6366f1" onClick={()=>setModal({mode:"edit",budget:{...b}})}>수정</Btn>{" "}
+                          <Btn size="sm" outline color="#ef4444" onClick={()=>setDel(b.id)}>삭제</Btn>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ):(
+              <div style={{padding:24,textAlign:"center",color:"#9ca3af",fontSize:13}}>항목을 추가해 주세요</div>
+            )}
+          </div>
+        );
+      })}
+
+      {modal && (
+        <Modal title={modal.mode==="add"?"예산 항목 추가":"예산 항목 수정"} onClose={()=>setModal(null)}>
+          <Field label="프로젝트">
+            <select style={iStyle} value={modal.budget.project} onChange={e=>setModal(m=>({...m,budget:{...m.budget,project:Number(e.target.value)}}))}>
+              {PROJECTS.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </Field>
+          <Field label="예산 항목명"><input style={iStyle} value={modal.budget.category} onChange={e=>setModal(m=>({...m,budget:{...m.budget,category:e.target.value}}))}/></Field>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+            <Field label="예산액 (원)"><input type="number" style={iStyle} value={modal.budget.budgeted} onChange={e=>setModal(m=>({...m,budget:{...m.budget,budgeted:Number(e.target.value)}}))}/></Field>
+            <Field label="집행액 (원)"><input type="number" style={iStyle} value={modal.budget.spent} onChange={e=>setModal(m=>({...m,budget:{...m.budget,spent:Number(e.target.value)}}))}/></Field>
+          </div>
+          <Field label="비고"><input style={iStyle} value={modal.budget.note} onChange={e=>setModal(m=>({...m,budget:{...m.budget,note:e.target.value}}))}/></Field>
+          <div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>
+            <Btn outline color="#6b7280" onClick={()=>setModal(null)}>취소</Btn>
+            <Btn onClick={save} disabled={saving}>{saving?"저장중...":"저장"}</Btn>
+          </div>
+        </Modal>
+      )}
+      {delId && (
+        <Modal title="항목 삭제" onClose={()=>setDel(null)} width={360}>
+          <p style={{color:"#374151",marginBottom:24}}>이 예산 항목을 삭제하시겠습니까?</p>
+          <div style={{display:"flex",gap:8,justifyContent:"flex-end"}}>
+            <Btn outline color="#6b7280" onClick={()=>setDel(null)}>취소</Btn>
+            <Btn color="#ef4444" onClick={()=>del(delId)}>삭제</Btn>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+// ── 멤버 탭 ───────────────────────────────────────────
+function MembersTab({membersByProject,refresh}){
+  const [local,setLocal]= useState(null);
+  const [saving,setSave]= useState(null);
+
+  useEffect(()=>{ setLocal(JSON.parse(JSON.stringify(membersByProject))); },[membersByProject]);
+  if(!local) return null;
+
+  const add    = (pid,name)=>{ if(!name||local[pid].includes(name)) return; setLocal(p=>({...p,[pid]:[...p[pid],name]})); };
+  const remove = (pid,name)=>{ setLocal(p=>({...p,[pid]:p[pid].filter(m=>m!==name)})); };
+  const save   = async pid=>{ setSave(pid); await apiPost({action:"save_members",projectId:pid,members:local[pid]}); await refresh(); setSave(null); };
+
+  return (
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16}}>
+      {PROJECTS.map(p=>{
+        const members  = local[p.id]||[];
+        const available= ALL_MEMBERS.filter(m=>!members.includes(m));
+        const selId    = `ms-${p.id}`;
+        return (
+          <div key={p.id} style={card}>
+            <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:16}}>
+              <div style={{width:10,height:10,borderRadius:"50%",background:p.color}}/>
+              <span style={{fontWeight:600,fontSize:15,color:"#111827"}}>{p.name}</span>
+              <span style={{fontSize:13,color:"#9ca3af"}}>({members.length}명)</span>
+            </div>
+            <div style={{display:"flex",flexWrap:"wrap",gap:8,marginBottom:16,minHeight:38}}>
+              {members.length===0&&<span style={{fontSize:13,color:"#9ca3af"}}>참여 멤버 없음</span>}
+              {members.map(m=>(
+                <div key={m} style={{display:"flex",alignItems:"center",gap:4,background:p.color+"22",borderRadius:999,padding:"5px 12px"}}>
+                  <span style={{fontSize:13,color:p.color,fontWeight:500}}>{m}</span>
+                  <button onClick={()=>remove(p.id,m)} style={{background:"none",border:"none",cursor:"pointer",color:p.color,fontSize:13,lineHeight:1,padding:0,marginLeft:2}}>✕</button>
+                </div>
+              ))}
+            </div>
+            {available.length>0&&(
+              <div style={{display:"flex",gap:8,marginBottom:16}}>
+                <select id={selId} style={{...iStyle,flex:1}}>
+                  {available.map(m=><option key={m} value={m}>{m}</option>)}
+                </select>
+                <Btn size="sm" color={p.color} onClick={()=>{ const s=document.getElementById(selId); add(p.id,s.value); }}>추가</Btn>
+              </div>
+            )}
+            <Btn color={p.color} onClick={()=>save(p.id)} disabled={saving===p.id}>
+              {saving===p.id?"저장중...":"💾 변경 저장"}
+            </Btn>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ── 메인 앱 ───────────────────────────────────────────
+const TABS = [{id:"dashboard",label:"📊 대시보드"},{id:"tasks",label:"📋 업무관리"},{id:"budget",label:"💰 예산"},{id:"members",label:"👥 멤버"}];
+
+function App(){
+  const [data,setData]   = useState({tasks:[],budgets:[],members:[]});
+  const [loading,setLoad]= useState(true);
+  const [tab,setTab]     = useState("dashboard");
+
+  const load = useCallback(async()=>{
+    try{
+      const d = await apiFetch();
+      setData({
+        tasks:   (d.tasks||[]).map(t=>({...t,project:Number(t.project),progress:Number(t.progress),id:Number(t.id)})),
+        budgets: (d.budgets||[]).map(b=>({...b,project:Number(b.project),id:Number(b.id)})),
+        members: d.members||[],
+      });
+    }catch(e){ console.error(e); }
+    setLoad(false);
+  },[]);
+
+  useEffect(()=>{ load(); },[]);
+
+  const membersByProject = useMemo(()=>{
+    const map={};
+    PROJECTS.forEach(p=>{ map[p.id]=[]; });
+    data.members.forEach(r=>{ const pid=Number(r.project); if(map[pid]&&!map[pid].includes(r.member)) map[pid].push(r.member); });
+    return map;
+  },[data.members]);
+
+  if(loading) return (
+    <div style={{display:"flex",alignItems:"center",justifyContent:"center",height:"100vh",flexDirection:"column",gap:12}}>
+      <div style={{fontSize:36}}>⏳</div><p style={{color:"#6b7280"}}>데이터 불러오는 중...</p>
+    </div>
+  );
+
+  return (
+    <div style={{minHeight:"100vh",background:"#f9fafb",padding:24}}>
+      <div style={{...card,marginBottom:20,display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+        <div style={{display:"flex",alignItems:"center",gap:14}}>
+          <div style={{width:44,height:44,borderRadius:12,background:"#6366f1",display:"flex",alignItems:"center",justifyContent:"center",fontSize:20}}>📋</div>
+          <div>
+            <h1 style={{margin:0,fontSize:20,fontWeight:700,color:"#111827"}}>프로젝트 통합 대시보드</h1>
+            <p style={{margin:0,fontSize:12,color:"#9ca3af"}}>4개 사업 · 7명 · {data.tasks.length}개 업무</p>
+          </div>
+        </div>
+        <button onClick={load} style={{padding:"7px 14px",background:"#f3f4f6",border:"1px solid #e5e7eb",borderRadius:8,fontSize:13,cursor:"pointer"}}>🔄 새로고침</button>
+      </div>
+
+      <div style={{display:"flex",gap:6,marginBottom:20,flexWrap:"wrap"}}>
+        {TABS.map(t=>(
+          <button key={t.id} onClick={()=>setTab(t.id)} style={{padding:"10px 18px",borderRadius:10,border:tab===t.id?"none":"1px solid #e5e7eb",cursor:"pointer",fontSize:13,fontWeight:500,background:tab===t.id?"#6366f1":"#fff",color:tab===t.id?"#fff":"#6b7280",boxShadow:tab===t.id?"0 2px 8px #6366f133":"none",transition:"all .2s"}}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab==="dashboard"&&<DashboardTab tasks={data.tasks} budgets={data.budgets}/>}
+      {tab==="tasks"    &&<TasksTab tasks={data.tasks} membersByProject={membersByProject} refresh={load}/>}
+      {tab==="budget"   &&<BudgetTab budgets={data.budgets} refresh={load}/>}
+      {tab==="members"  &&<MembersTab membersByProject={membersByProject} refresh={load}/>}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
